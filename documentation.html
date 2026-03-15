@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Order Processing System — Documentation (HLD &amp; LLD)</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root { --bg: #1a1d23; --card: #252830; --text: #e4e6eb; --muted: #9ca3af; --accent: #60a5fa; --border: #374151; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; margin: 0; padding: 0; }
+    .container { max-width: 960px; margin: 0 auto; padding: 2rem; }
+    h1 { font-size: 1.75rem; margin-top: 0; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+    h2 { font-size: 1.35rem; color: var(--accent); margin-top: 2.5rem; }
+    h3 { font-size: 1.1rem; margin-top: 1.5rem; }
+    h4 { font-size: 1rem; margin-top: 1rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.9rem; }
+    th, td { border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }
+    th { background: var(--card); color: var(--accent); }
+    tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+    ul, ol { margin: 0.5rem 0 1rem 1.25rem; }
+    li { margin: 0.25rem 0; }
+    pre { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; overflow-x: auto; font-size: 0.85rem; }
+    code { font-family: 'Consolas', 'Monaco', monospace; font-size: 0.9em; }
+    .mermaid { background: var(--card); border-radius: 8px; padding: 1rem; margin: 1rem 0; text-align: center; }
+    .toc { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.5rem; margin-bottom: 2rem; }
+    .toc h2 { margin-top: 0; font-size: 1.1rem; }
+    .toc ul { list-style: none; margin: 0; padding: 0; }
+    .toc li { margin: 0.35rem 0; }
+    .toc a { color: var(--text); }
+    .toc a:hover { color: var(--accent); }
+    .section { margin-bottom: 2rem; }
+    hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+    strong { color: #f3f4f6; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Order Processing System — Documentation</h1>
+    <p class="muted">High Level Design (HLD) and Low Level Design (LLD)</p>
+
+    <nav class="toc">
+      <h2>Contents</h2>
+      <ul>
+        <li><a href="#hld">High Level Design (HLD)</a></li>
+        <li><a href="#hld-overview">1. System Overview</a></li>
+        <li><a href="#hld-context">2. System Context</a></li>
+        <li><a href="#hld-arch">3. Architecture</a></li>
+        <li><a href="#hld-flow">4. Data Flow</a></li>
+        <li><a href="#hld-api">5. API Overview</a></li>
+        <li><a href="#hld-decisions">6. Key Design Decisions</a></li>
+        <li><a href="#hld-nfr">7. Non-Functional</a></li>
+        <li><a href="#hld-future">8. Future Extensions</a></li>
+        <li><a href="#lld">Low Level Design (LLD)</a></li>
+        <li><a href="#lld-packages">1. Package Structure</a></li>
+        <li><a href="#lld-class">2. Class Diagram</a></li>
+        <li><a href="#lld-domain">3. Domain Model</a></li>
+        <li><a href="#lld-dtos">4. DTOs</a></li>
+        <li><a href="#lld-specs">5. Component Specifications</a></li>
+        <li><a href="#lld-sequences">6. Sequence Diagrams</a></li>
+        <li><a href="#lld-data">7. Data Structures</a></li>
+        <li><a href="#lld-config">8. Configuration</a></li>
+        <li><a href="#lld-index">9. Source File Index</a></li>
+      </ul>
+    </nav>
+
+    <!-- ========== HLD ========== -->
+    <h2 id="hld">High Level Design (HLD)</h2>
+
+    <section class="section" id="hld-overview">
+      <h3>1. System Overview</h3>
+      <p>The <strong>Order Processing System</strong> is a backend service for an E-commerce platform. It allows customers to place orders with multiple items, track order status, and perform basic order management (list, update status, cancel). A background job automatically promotes PENDING orders to PROCESSING every 5 minutes.</p>
+      <h4>1.1 Goals</h4>
+      <ul>
+        <li>Create orders with multiple line items</li>
+        <li>Retrieve order details by ID</li>
+        <li>Update order status (PENDING → PROCESSING → SHIPPED → DELIVERED)</li>
+        <li>List orders with optional status filter</li>
+        <li>Cancel orders only when status is PENDING</li>
+        <li>Automatically move PENDING orders to PROCESSING on a schedule</li>
+      </ul>
+    </section>
+
+    <section class="section" id="hld-context">
+      <h3>2. System Context</h3>
+      <div class="mermaid">flowchart LR
+    subgraph External
+        Client[Client / Frontend]
+    end
+    subgraph OrderProcessingSystem["Order Processing System"]
+        API[REST API]
+        Service[Order Service]
+        Store[In-Memory Store]
+        Scheduler[Background Scheduler]
+        API --> Service
+        Service --> Store
+        Scheduler --> Service
+    end
+    Client -->|HTTP/JSON| API</div>
+      <p><strong>Actors:</strong></p>
+      <table>
+        <tr><th>Actor</th><th>Description</th></tr>
+        <tr><td><strong>Client</strong></td><td>Any consumer of the API (web app, mobile app, other services)</td></tr>
+        <tr><td><strong>Background Scheduler</strong></td><td>Internal; runs every 5 minutes to promote PENDING → PROCESSING</td></tr>
+      </table>
+    </section>
+
+    <section class="section" id="hld-arch">
+      <h3>3. Architecture</h3>
+      <h4>3.1 Layered Architecture</h4>
+      <pre>┌─────────────────────────────────────────────────────────┐
+│                    REST API Layer                         │
+│  (OrderController — HTTP endpoints, validation)            │
+└───────────────────────────┬──────────────────────────────┘
+                            │
+┌───────────────────────────▼──────────────────────────────┐
+│                   Business Logic Layer                    │
+│  (OrderService — create, get, update, list, cancel)       │
+└───────────────────────────┬──────────────────────────────┘
+                            │
+┌───────────────────────────▼──────────────────────────────┐
+│                    Data / Storage Layer                   │
+│  (ConcurrentHashMap — in-memory order store)              │
+└──────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────┐
+│              Cross-Cutting / Infrastructure               │
+│  Scheduler (promote PENDING→PROCESSING)                  │
+│  GlobalExceptionHandler, OpenAPI (Swagger)                │
+└──────────────────────────────────────────────────────────┘</pre>
+      <h4>3.2 Component Diagram</h4>
+      <div class="mermaid">flowchart TB
+    subgraph Presentation
+        OrderController[OrderController]
+    end
+    subgraph Application
+        OrderService[OrderService]
+        OrderStatusScheduler[OrderStatusScheduler]
+    end
+    subgraph Domain
+        Order[Order]
+        OrderItem[OrderItem]
+        OrderStatus[OrderStatus]
+    end
+    subgraph DTOs
+        CreateOrderRequest[CreateOrderRequest]
+        UpdateStatusRequest[UpdateStatusRequest]
+    end
+    subgraph Infrastructure
+        GlobalExceptionHandler[GlobalExceptionHandler]
+        OpenApiConfig[OpenApiConfig]
+    end
+    subgraph Storage
+        OrderStore[ConcurrentHashMap Order Store]
+    end
+    OrderController --> OrderService
+    OrderController --> CreateOrderRequest
+    OrderController --> UpdateStatusRequest
+    OrderStatusScheduler --> OrderService
+    OrderService --> Order
+    OrderService --> OrderStore
+    Order --> OrderItem
+    Order --> OrderStatus</div>
+    </section>
+
+    <section class="section" id="hld-flow">
+      <h3>4. Data Flow</h3>
+      <h4>4.1 Create Order</h4>
+      <div class="mermaid">sequenceDiagram
+    participant Client
+    participant OrderController
+    participant OrderService
+    participant Store
+    Client->>OrderController: POST /api/orders (customerId, items[])
+    OrderController->>OrderController: Validate request
+    OrderController->>OrderService: createOrder(request)
+    OrderService->>OrderService: Generate orderId, build Order (PENDING)
+    OrderService->>Store: put(orderId, order)
+    OrderService-->>OrderController: Order
+    OrderController-->>Client: 201 Created + Order</div>
+      <h4>4.2 Get Order</h4>
+      <div class="mermaid">sequenceDiagram
+    participant Client
+    participant OrderController
+    participant OrderService
+    participant Store
+    Client->>OrderController: GET /api/orders/{orderId}
+    OrderController->>OrderService: getOrderById(orderId)
+    OrderService->>Store: get(orderId)
+    Store-->>OrderService: Order or null
+    OrderService-->>OrderController: Optional Order
+    OrderController-->>Client: 200 OK + Order or 404</div>
+      <h4>4.3 Background Job (PENDING → PROCESSING)</h4>
+      <div class="mermaid">sequenceDiagram
+    participant Scheduler
+    participant OrderService
+    participant Store
+    loop Every 5 minutes
+        Scheduler->>OrderService: promotePendingToProcessing()
+        OrderService->>Store: values() — iterate orders
+        loop For each PENDING order
+            OrderService->>OrderService: updateOrderStatus(id, PROCESSING)
+            OrderService->>Store: computeIfPresent — update
+        end
+        OrderService-->>Scheduler: count updated
+    end</div>
+    </section>
+
+    <section class="section" id="hld-api">
+      <h3>5. API Overview</h3>
+      <table>
+        <tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr>
+        <tr><td>POST</td><td><code>/api/orders</code></td><td>Create order (body: customerId, items[])</td></tr>
+        <tr><td>GET</td><td><code>/api/orders/{orderId}</code></td><td>Get order by ID</td></tr>
+        <tr><td>GET</td><td><code>/api/orders?status={status}</code></td><td>List orders (optional filter)</td></tr>
+        <tr><td>PATCH</td><td><code>/api/orders/{orderId}/status</code></td><td>Update status (body: status)</td></tr>
+        <tr><td>POST</td><td><code>/api/orders/{orderId}/cancel</code></td><td>Cancel order (only if PENDING)</td></tr>
+      </table>
+      <p><strong>Order status values:</strong> <code>PENDING</code>, <code>PROCESSING</code>, <code>SHIPPED</code>, <code>DELIVERED</code>, <code>CANCELLED</code></p>
+    </section>
+
+    <section class="section" id="hld-decisions">
+      <h3>6. Key Design Decisions</h3>
+      <table>
+        <tr><th>Decision</th><th>Rationale</th></tr>
+        <tr><td>In-memory store (ConcurrentHashMap)</td><td>Simplicity; no DB dependency. Replaceable with a repository interface for persistence.</td></tr>
+        <tr><td>Status enum</td><td>Fixed lifecycle; cancel only from PENDING keeps rules explicit.</td></tr>
+        <tr><td>Scheduled job (fixed rate 5 min)</td><td>Requirement: automatically move PENDING → PROCESSING on a timer.</td></tr>
+        <tr><td>REST + JSON</td><td>Standard, easy for clients; Swagger for documentation.</td></tr>
+        <tr><td>Global exception handler</td><td>Consistent error responses (validation, illegal state).</td></tr>
+      </table>
+    </section>
+
+    <section class="section" id="hld-nfr">
+      <h3>7. Non-Functional Considerations</h3>
+      <ul>
+        <li><strong>Concurrency:</strong> Order store is <code>ConcurrentHashMap</code>; service methods are safe for concurrent access.</li>
+        <li><strong>Scalability:</strong> Single JVM; horizontal scaling would require shared persistence and idempotency considerations.</li>
+        <li><strong>Documentation:</strong> OpenAPI/Swagger at <code>/swagger-ui.html</code> and <code>/v3/api-docs</code>.</li>
+      </ul>
+    </section>
+
+    <section class="section" id="hld-future">
+      <h3>8. Future Extension Points</h3>
+      <ul>
+        <li>Replace in-memory store with a database (e.g. JPA repository).</li>
+        <li>Add authentication/authorization (e.g. Spring Security).</li>
+        <li>Publish domain events (order created, status changed) for downstream systems.</li>
+        <li>Add idempotency keys for create/update to support retries safely.</li>
+      </ul>
+    </section>
+
+    <hr>
+
+    <!-- ========== LLD ========== -->
+    <h2 id="lld">Low Level Design (LLD)</h2>
+
+    <section class="section" id="lld-packages">
+      <h3>1. Package Structure</h3>
+      <pre>com.peerisland.order
+├── OrderProcessingApplication.java    # Entry point, @EnableScheduling
+├── config/
+│   └── OpenApiConfig.java              # Swagger/OpenAPI bean
+├── controller/
+│   └── OrderController.java            # REST endpoints
+├── dto/
+│   ├── CreateOrderRequest.java         # Request body for create
+│   └── UpdateStatusRequest.java        # Request body for status update
+├── exception/
+│   └── GlobalExceptionHandler.java     # @RestControllerAdvice
+├── model/
+│   ├── Order.java                      # Order entity
+│   ├── OrderItem.java                  # Line item
+│   └── OrderStatus.java                # Enum
+├── scheduler/
+│   └── OrderStatusScheduler.java       # @Scheduled job
+└── service/
+    └── OrderService.java               # Business logic + storage</pre>
+    </section>
+
+    <section class="section" id="lld-class">
+      <h3>2. Class Diagram</h3>
+      <div class="mermaid">classDiagram
+    class OrderController {
+        -OrderService orderService
+        +createOrder(CreateOrderRequest) ResponseEntity
+        +getOrder(String) ResponseEntity
+        +updateOrderStatus(String, UpdateStatusRequest) ResponseEntity
+        +listOrders(OrderStatus) ResponseEntity
+        +cancelOrder(String) ResponseEntity
+    }
+    class OrderService {
+        -ConcurrentHashMap orderStore
+        -AtomicLong orderSequence
+        +createOrder(CreateOrderRequest) Order
+        +getOrderById(String) Optional
+        +updateOrderStatus(String, OrderStatus) Optional
+        +listAllOrders(OrderStatus) List
+        +cancelOrder(String) Optional
+        +promotePendingToProcessing() int
+    }
+    class Order {
+        -String id
+        -String customerId
+        -OrderStatus status
+        -List items
+        -Instant createdAt
+        -Instant updatedAt
+        +getTotalAmount() BigDecimal
+        +builder() OrderBuilder
+    }
+    class OrderItem {
+        -String productId
+        -String productName
+        -Integer quantity
+        -BigDecimal unitPrice
+        +getTotalPrice() BigDecimal
+        +builder() OrderItemBuilder
+    }
+    class OrderStatus {
+        &lt;&lt;enumeration&gt;&gt;
+        PENDING
+        PROCESSING
+        SHIPPED
+        DELIVERED
+        CANCELLED
+    }
+    class CreateOrderRequest {
+        -String customerId
+        -List items
+    }
+    class UpdateStatusRequest {
+        -OrderStatus status
+    }
+    class OrderStatusScheduler {
+        -OrderService orderService
+        +promotePendingOrdersToProcessing() void
+    }
+    class GlobalExceptionHandler {
+        +handleValidationErrors() ResponseEntity
+        +handleIllegalState() ResponseEntity
+    }
+    class ErrorResponse {
+        +String message
+    }
+    OrderController --> OrderService
+    OrderService --> Order
+    Order "1" *-- "0..*" OrderItem
+    Order --> OrderStatus
+    OrderStatusScheduler --> OrderService
+    GlobalExceptionHandler ..> ErrorResponse</div>
+    </section>
+
+    <section class="section" id="lld-domain">
+      <h3>3. Domain Model (Detailed)</h3>
+      <h4>3.1 Order</h4>
+      <table>
+        <tr><th>Field</th><th>Type</th><th>Description</th></tr>
+        <tr><td>id</td><td>String</td><td>Unique identifier, format <code>ORD-{seq}-{uuid8}</code></td></tr>
+        <tr><td>customerId</td><td>String</td><td>Customer placing the order</td></tr>
+        <tr><td>status</td><td>OrderStatus</td><td>Current lifecycle status</td></tr>
+        <tr><td>items</td><td>List&lt;OrderItem&gt;</td><td>Line items</td></tr>
+        <tr><td>createdAt</td><td>Instant</td><td>Creation timestamp</td></tr>
+        <tr><td>updatedAt</td><td>Instant</td><td>Last update timestamp</td></tr>
+      </table>
+      <p><strong>Derived:</strong> <code>getTotalAmount()</code> — sum of each item's (quantity × unitPrice). <strong>Builder:</strong> <code>Order.builder()</code>.</p>
+      <h4>3.2 OrderItem</h4>
+      <table>
+        <tr><th>Field</th><th>Type</th><th>Validation</th><th>Description</th></tr>
+        <tr><td>productId</td><td>String</td><td>@NotBlank</td><td>Product identifier</td></tr>
+        <tr><td>productName</td><td>String</td><td>@NotBlank</td><td>Display name</td></tr>
+        <tr><td>quantity</td><td>Integer</td><td>@NotNull, @Min(1)</td><td>Quantity ordered</td></tr>
+        <tr><td>unitPrice</td><td>BigDecimal</td><td>@NotNull, @Min(0)</td><td>Price per unit</td></tr>
+      </table>
+      <p><strong>Derived:</strong> <code>getTotalPrice()</code> = unitPrice × quantity. <strong>Builder:</strong> <code>OrderItem.builder()</code>.</p>
+      <h4>3.3 OrderStatus (Enum)</h4>
+      <table>
+        <tr><th>Value</th><th>Meaning</th></tr>
+        <tr><td>PENDING</td><td>Just created; eligible for cancel; promoted to PROCESSING by scheduler</td></tr>
+        <tr><td>PROCESSING</td><td>Being fulfilled</td></tr>
+        <tr><td>SHIPPED</td><td>Dispatched</td></tr>
+        <tr><td>DELIVERED</td><td>Received by customer</td></tr>
+        <tr><td>CANCELLED</td><td>Cancelled (only from PENDING)</td></tr>
+      </table>
+    </section>
+
+    <section class="section" id="lld-dtos">
+      <h3>4. DTOs (Data Transfer Objects)</h3>
+      <h4>4.1 CreateOrderRequest</h4>
+      <table>
+        <tr><th>Field</th><th>Type</th><th>Validation</th><th>Description</th></tr>
+        <tr><td>customerId</td><td>String</td><td>@NotBlank</td><td>Customer ID</td></tr>
+        <tr><td>items</td><td>List&lt;OrderItem&gt;</td><td>@NotEmpty, @Valid</td><td>At least one item</td></tr>
+      </table>
+      <p>Used in: <code>POST /api/orders</code>.</p>
+      <h4>4.2 UpdateStatusRequest</h4>
+      <table>
+        <tr><th>Field</th><th>Type</th><th>Validation</th><th>Description</th></tr>
+        <tr><td>status</td><td>OrderStatus</td><td>@NotNull</td><td>New status</td></tr>
+      </table>
+      <p>Used in: <code>PATCH /api/orders/{orderId}/status</code>.</p>
+      <h4>4.3 ErrorResponse</h4>
+      <table>
+        <tr><th>Field</th><th>Type</th><th>Description</th></tr>
+        <tr><td>message</td><td>String</td><td>Error message (validation or business rule)</td></tr>
+      </table>
+      <p>Returned as JSON on 400 responses.</p>
+    </section>
+
+    <section class="section" id="lld-specs">
+      <h3>5. Component Specifications</h3>
+      <h4>5.1 OrderController</h4>
+      <table>
+        <tr><th>Method</th><th>HTTP</th><th>Path</th><th>Request</th><th>Response</th><th>Notes</th></tr>
+        <tr><td>createOrder</td><td>POST</td><td>/api/orders</td><td>CreateOrderRequest (body)</td><td>201 + Order</td><td>@Valid on body</td></tr>
+        <tr><td>getOrder</td><td>GET</td><td>/api/orders/{orderId}</td><td>—</td><td>200 + Order / 404</td><td>Path variable orderId</td></tr>
+        <tr><td>updateOrderStatus</td><td>PATCH</td><td>/api/orders/{orderId}/status</td><td>UpdateStatusRequest (body)</td><td>200 + Order / 404</td><td>Path variable orderId</td></tr>
+        <tr><td>listOrders</td><td>GET</td><td>/api/orders</td><td>status (query, optional)</td><td>200 + List&lt;Order&gt;</td><td>Filter by status</td></tr>
+        <tr><td>cancelOrder</td><td>POST</td><td>/api/orders/{orderId}/cancel</td><td>—</td><td>200 + Order / 400 / 404</td><td>400 if not PENDING</td></tr>
+      </table>
+      <p><strong>Dependency:</strong> OrderService (constructor-injected). <strong>Error handling:</strong> Cancel throws IllegalStateException when status ≠ PENDING → controller returns 400 + ErrorResponse.</p>
+      <h4>5.2 OrderService</h4>
+      <p><strong>Storage:</strong> <code>ConcurrentHashMap&lt;String, Order&gt; orderStore</code>, <code>AtomicLong orderSequence</code>.</p>
+      <table>
+        <tr><th>Method</th><th>Behavior</th></tr>
+        <tr><td>createOrder(request)</td><td>Generate orderId (ORD-{sequence}-{uuid8}), build Order (PENDING), put in store, return Order.</td></tr>
+        <tr><td>getOrderById(orderId)</td><td>Return Optional.ofNullable(orderStore.get(orderId)).</td></tr>
+        <tr><td>updateOrderStatus(orderId, newStatus)</td><td>orderStore.computeIfPresent; set updatedAt=now; return Optional of updated order or empty.</td></tr>
+        <tr><td>listAllOrders(statusFilter)</td><td>Stream values; filter by status if non-null; sort by createdAt desc; return list.</td></tr>
+        <tr><td>cancelOrder(orderId)</td><td>If absent return empty. If status != PENDING throw IllegalStateException. Else updateOrderStatus(orderId, CANCELLED).</td></tr>
+        <tr><td>promotePendingToProcessing()</td><td>For each order with status PENDING call updateOrderStatus(id, PROCESSING); return count.</td></tr>
+      </table>
+      <p><strong>Thread safety:</strong> ConcurrentHashMap and AtomicLong ensure safe concurrent access.</p>
+      <h4>5.3 OrderStatusScheduler</h4>
+      <table>
+        <tr><th>Method</th><th>Schedule</th><th>Behavior</th></tr>
+        <tr><td>promotePendingOrdersToProcessing()</td><td>@Scheduled(fixedRate = 5 * 60 * 1000) (5 min)</td><td>Call orderService.promotePendingToProcessing(), log count if &gt; 0.</td></tr>
+      </table>
+      <h4>5.4 GlobalExceptionHandler</h4>
+      <table>
+        <tr><th>Handler</th><th>Exception</th><th>HTTP</th><th>Response body</th></tr>
+        <tr><td>handleValidationErrors</td><td>MethodArgumentNotValidException</td><td>400</td><td>ErrorResponse with field errors concatenated</td></tr>
+        <tr><td>handleIllegalState</td><td>IllegalStateException</td><td>400</td><td>ErrorResponse(message)</td></tr>
+      </table>
+    </section>
+
+    <section class="section" id="lld-sequences">
+      <h3>6. Sequence Diagrams (Detailed)</h3>
+      <h4>6.1 Create Order (with validation)</h4>
+      <div class="mermaid">sequenceDiagram
+    participant Client
+    participant OrderController
+    participant Validator
+    participant OrderService
+    participant Store
+    Client->>OrderController: POST /api/orders
+    OrderController->>Validator: @Valid CreateOrderRequest
+    alt Validation failure
+        Validator-->>GlobalExceptionHandler: MethodArgumentNotValidException
+        Note over GlobalExceptionHandler,Client: 400 + ErrorResponse
+    else Valid
+        OrderController->>OrderService: createOrder(request)
+        OrderService->>OrderService: orderId, Order.builder() PENDING
+        OrderService->>Store: put(orderId, order)
+        OrderService-->>OrderController: Order
+        OrderController-->>Client: 201 + Order
+    end</div>
+      <h4>6.2 Cancel Order (success vs invalid state)</h4>
+      <div class="mermaid">sequenceDiagram
+    participant Client
+    participant OrderController
+    participant OrderService
+    participant Store
+    Client->>OrderController: POST /api/orders/{id}/cancel
+    OrderController->>OrderService: cancelOrder(orderId)
+    OrderService->>Store: get(orderId)
+    Store-->>OrderService: order
+    alt order == null
+        OrderService-->>OrderController: Optional.empty()
+        OrderController-->>Client: 404
+    else order.status != PENDING
+        OrderService->>OrderService: throw IllegalStateException
+        OrderController-->>Client: 400 + ErrorResponse
+    else order.status == PENDING
+        OrderService->>OrderService: updateOrderStatus(orderId, CANCELLED)
+        OrderService->>Store: computeIfPresent CANCELLED
+        OrderService-->>OrderController: Optional.of(updatedOrder)
+        OrderController-->>Client: 200 + Order
+    end</div>
+    </section>
+
+    <section class="section" id="lld-data">
+      <h3>7. Data Structures</h3>
+      <h4>7.1 Order ID format</h4>
+      <ul>
+        <li>Pattern: <code>ORD-{sequence}-{uuid8}</code></li>
+        <li>Sequence: AtomicLong, incremented per create.</li>
+        <li>uuid8: first 8 characters of UUID for extra uniqueness.</li>
+      </ul>
+      <h4>7.2 In-memory store</h4>
+      <ul>
+        <li><strong>Type:</strong> ConcurrentHashMap&lt;String, Order&gt;</li>
+        <li><strong>Key:</strong> orderId (String)</li>
+        <li><strong>Value:</strong> Order (updates replace with new instance in map).</li>
+      </ul>
+    </section>
+
+    <section class="section" id="lld-config">
+      <h3>8. Configuration</h3>
+      <h4>8.1 OpenApiConfig</h4>
+      <p><strong>Bean:</strong> OpenAPI with title "Order Processing API", description, version "1.0.0". <strong>Effect:</strong> Populates Swagger UI and /v3/api-docs.</p>
+      <h4>8.2 application.properties</h4>
+      <ul>
+        <li><code>server.port=8080</code></li>
+        <li><code>springdoc.api-docs.path=/v3/api-docs</code></li>
+        <li><code>springdoc.swagger-ui.path=/swagger-ui.html</code></li>
+      </ul>
+    </section>
+
+    <section class="section" id="lld-index">
+      <h3>9. Index of Source Files</h3>
+      <table>
+        <tr><th>File</th><th>Responsibility</th></tr>
+        <tr><td>OrderProcessingApplication.java</td><td>Bootstrap; @EnableScheduling</td></tr>
+        <tr><td>OpenApiConfig.java</td><td>OpenAPI/Swagger info</td></tr>
+        <tr><td>OrderController.java</td><td>REST API; delegates to OrderService</td></tr>
+        <tr><td>CreateOrderRequest.java</td><td>DTO for create; validation</td></tr>
+        <tr><td>UpdateStatusRequest.java</td><td>DTO for status update; validation</td></tr>
+        <tr><td>Order.java</td><td>Domain entity; builder; getTotalAmount()</td></tr>
+        <tr><td>OrderItem.java</td><td>Line item; validation; getTotalPrice(); builder</td></tr>
+        <tr><td>OrderStatus.java</td><td>Status enum</td></tr>
+        <tr><td>OrderService.java</td><td>Business logic; order store; ID generation</td></tr>
+        <tr><td>OrderStatusScheduler.java</td><td>Every 5 min: PENDING → PROCESSING</td></tr>
+        <tr><td>GlobalExceptionHandler.java</td><td>Validation and IllegalState → 400 + ErrorResponse</td></tr>
+      </table>
+    </section>
+
+    <p class="muted" style="margin-top: 2rem;">This documentation describes the Order Processing System for implementation and maintenance. Open this file in a browser to view diagrams (Mermaid.js).</p>
+  </div>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose' });
+  </script>
+</body>
+</html>
